@@ -1,0 +1,40 @@
+# Posts each published release to Discord through channel webhooks (no bot, no server to host).
+# Repo secrets (Settings > Secrets and variables > Actions):
+#   DISCORD_TESTING_WEBHOOK   webhook of #testing   -> gets the tester build + QR
+#   DISCORD_SHIPPING_WEBHOOK  webhook of #shipping  -> gets the release build + QR
+name: Announce release on Discord
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to announce (e.g. v0.0.1)"
+        required: true
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      TESTING_HOOK: ${{ secrets.DISCORD_TESTING_WEBHOOK }}
+      SHIPPING_HOOK: ${{ secrets.DISCORD_SHIPPING_WEBHOOK }}
+    steps:
+      - name: Post
+        run: |
+          set -eu
+          BODY=$(gh release view "$TAG" --repo "$REPO" --json body -q .body)
+          CHANGES=$(printf '%s\n' "$BODY" | sed -n '/^### Changes/,$p' | tail -n +3)
+          PAGE="https://github.com/$REPO/releases/tag/$TAG"
+          RAW="https://raw.githubusercontent.com/$REPO/main/QR/$TAG"
+          DL="https://github.com/$REPO/releases/download/$TAG/AegisFirstMission_${TAG}"
+          post() {  # $1 hook, $2 kind (release|tester), $3 colour
+            [ -n "$1" ] || { echo "no webhook for $2: skipped"; return 0; }
+            jq -n --arg title "[$TAG] ${2^} build" --arg url "$PAGE" --arg desc "$CHANGES" \
+              --arg img "$RAW/$2.png" --arg cia "$DL"_"$2.cia" --arg x "$DL"_"$2.3dsx" --argjson col "$3" \
+              '{embeds:[{title:$title,url:$url,color:$col,description:($desc + "\n\n[.cia](" + $cia + ") | [.3dsx](" + $x + ") | [Release page](" + $url + ")\nScan the QR in FBI: Remote Install, Scan QR Code"),image:{url:$img}}]}' \
+              | curl -fsS -H 'Content-Type: application/json' -d @- "$1"
+          }
+          post "$TESTING_HOOK" tester 15105570
+          post "$SHIPPING_HOOK" release 5763719
